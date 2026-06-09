@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Registro de Ponto com Câmera e Edição</title>
+<style>
+  body { font-family: Arial, sans-serif; display: flex; flex-direction: column; align-items: center; padding: 20px; box-sizing: border-box; }
+  .calendar-header { display: flex; justify-content: space-between; width: 300px; align-items: center; margin-bottom: 20px; }
+  .calendar-grid { display: grid; grid-template-columns: repeat(7, 1fr); width: 300px; text-align: center; border: 1px solid #ccc; }
+  .day { padding: 10px; cursor: pointer; border: 1px solid #eee; min-height: 20px; }
+  .day:hover { background-color: #f0f0f0; }
+  .today { background-color: #d1e7dd; font-weight: bold; }
+  .selected { background-color: #cff4fc; }
+  video { border: 1px solid #ccc; max-width: 100%; width: 300px; height: auto; display: none; margin: 10px 0; }
+  canvas { display: none; }
+  button { padding: 10px 15px; margin: 5px; font-size: 14px; cursor: pointer; }
+  #registro-container { display: none; text-align: center; margin-top: 20px; }
+  #historico { margin-top: 20px; width: 300px; text-align: left; }
+  .registro-item { border-bottom: 1px solid #ccc; padding-bottom: 10px; margin-bottom: 10px; }
+  .registro-item img { width: 100px; display: block; margin-top: 5px; border: 1px solid #ddd; }
+</style>
+</head>
+<body>
+
+  <h1>Registro de Ponto</h1>
+
+  <div class="calendar-header">
+    <button onclick="mudarMes(-1)">&lt;</button>
+    <h2 id="mes-ano"></h2>
+    <button onclick="mudarMes(1)">&gt;</button>
+  </div>
+
+  <div class="calendar-grid" id="calendario"></div>
+
+  <div id="registro-container">
+    <h3 id="data-selecionada"></h3>
+    <video id="video" autoplay playsinline></video>
+    <br>
+    <button onclick="iniciarCaptura('Entrada')">Registrar Entrada</button>
+    <button onclick="iniciarCaptura('Intervalo')">Registrar Intervalo</button>
+    <button onclick="iniciarCaptura('Volta do Intervalo')">Voltar do Intervalo</button>
+    <button onclick="iniciarCaptura('Saída')">Registrar Saída</button>
+    <canvas id="canvas"></canvas>
+  </div>
+
+  <div id="historico"></div>
+
+  <script>
+    var dataAtual = new Date();
+    var dataSelecionada = null;
+    var registros = JSON.parse(localStorage.getItem('registrosPonto')) || {};
+    var tipoEmEdicao = null;
+    var streamCamera = null;
+
+    function renderizarCalendario() {
+      var mes = dataAtual.getMonth();
+      var ano = dataAtual.getFullYear();
+      var primeiroDia = new Date(ano, mes, 1).getDay();
+      var ultimoDia = new Date(ano, mes + 1, 0).getDate();
+
+      var meses = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
+      document.getElementById('mes-ano').innerText = meses[mes] + ' de ' + ano;
+
+      var calendario = document.getElementById('calendario');
+      calendario.innerHTML = '<div class="day">Dom</div><div class="day">Seg</div><div class="day">Ter</div><div class="day">Qua</div><div class="day">Qui</div><div class="day">Sex</div><div class="day">Sáb</div>';
+
+      for (var i = 0; i < primeiroDia; i++) {
+        calendario.innerHTML += '<div class="day"></div>';
+      }
+
+      for (var dia = 1; dia <= ultimoDia; dia++) {
+        var hoje = new Date();
+        var ehHoje = (dia === hoje.getDate() && mes === hoje.getMonth() && ano === hoje.getFullYear());
+        var classe = 'day';
+        
+        if (ehHoje) { classe += ' today'; }
+        if (dataSelecionada && dia === dataSelecionada.getDate() && mes === dataSelecionada.getMonth() && ano === dataSelecionada.getFullYear()) {
+          classe += ' selected';
+        }
+        
+        calendario.innerHTML += '<div class="' + classe + '" onclick="selecionarDia(' + dia + ')">' + dia + '</div>';
+      }
+    }
+
+    function mudarMes(delta) {
+      dataAtual.setMonth(dataAtual.getMonth() + delta);
+      renderizarCalendario();
+    }
+
+    function selecionarDia(dia) {
+      var mes = dataAtual.getMonth();
+      var ano = dataAtual.getFullYear();
+      dataSelecionada = new Date(ano, mes, dia);
+      renderizarCalendario();
+
+      document.getElementById('registro-container').style.display = 'block';
+      document.getElementById('data-selecionada').innerText = 'Registrar em: ' + dia + '/' + (mes + 1) + '/' + ano;
+      
+      fecharCamera();
+      document.getElementById('video').style.display = 'none';
+      
+      atualizarHistorico();
+    }
+
+    async function iniciarCaptura(tipo) {
+      tipoEmEdicao = tipo;
+      var video = document.getElementById('video');
+      video.style.display = 'block';
+      
+      try {
+        streamCamera = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' } });
+        video.srcObject = streamCamera;
+      } catch (erro) {
+        console.error("Erro ao acessar a câmera: ", erro);
+        alert("Permissão de câmera negada ou erro ao acessar o dispositivo.");
+      }
+    }
+
+    function fecharCamera() {
+      if (streamCamera) {
+        streamCamera.getTracks().forEach(track => track.stop());
+        streamCamera = null;
+      }
+    }
+
+    function tirarFoto() {
+      if (!tipoEmEdicao) return;
+
+      var video = document.getElementById('video');
+      var canvas = document.getElementById('canvas');
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+      var dataUrl = canvas.toDataURL('image/png');
+      
+      var dataHora = new Date().toLocaleString();
+      var chave = dataSelecionada.toDateString();
+      
+      if (!registros[chave]) { registros[chave] = []; }
+      
+      var index = registros[chave].findIndex(r => r.tipo === tipoEmEdicao);
+      if (index !== -1) {
+        registros[chave][index] = { tipo: tipoEmEdicao, dataHora: dataHora, foto: dataUrl };
+        alert('Registro de ' + tipoEmEdicao + ' atualizado com sucesso!');
+      } else {
+        registros[chave].push({ tipo: tipoEmEdicao, dataHora: dataHora, foto: dataUrl });
+        alert('Ponto de ' + tipoEmEdicao + ' registrado com sucesso!');
+      }
+
+      localStorage.setItem('registrosPonto', JSON.stringify(registros));
+      
+      fecharCamera();
+      video.style.display = 'none';
+      tipoEmEdicao = null;
+      
+      atualizarHistorico();
+    }
+
+    function atualizarHistorico() {
+      if (!dataSelecionada) return;
+      var chave = dataSelecionada.toDateString();
+      var historicoDiv = document.getElementById('historico');
+      
+      if (registros[chave]) {
+        var html = '<h3>Histórico do Dia:</h3>';
+        registros[chave].forEach(function(reg) {
+          html += '<div class="registro-item">';
+          html += '<p><strong>' + reg.tipo + '</strong> às ' + reg.dataHora + '</p>';
+          html += '<img src="' + reg.foto + '" alt="Foto do Ponto">';
+          html += '<button onclick="iniciarCaptura(\'' + reg.tipo + '\')">Editar Foto</button>';
+          html += '</div>';
+        });
+        historicoDiv.innerHTML = html;
+        
+        if (tipoEmEdicao) {
+          tirarFoto();
+        }
+      } else {
+        historicoDiv.innerHTML = '<h3>Nenhum registro para este dia.</h3>';
+      }
+    }
+
+    renderizarCalendario();
+  </script>
+
+</body>
+</html>
